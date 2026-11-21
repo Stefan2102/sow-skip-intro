@@ -220,6 +220,11 @@ bool equals_ignore_case(const std::string& a, const char* b) {
     return _stricmp(a.c_str(), b) == 0;
 }
 
+bool parse_enabled(const std::string& value) {
+    return !equals_ignore_case(value, "false") && value != "0" &&
+           !equals_ignore_case(value, "no") && !equals_ignore_case(value, "off");
+}
+
 void set_skip_list(const std::string& text) {
     {
         std::lock_guard lock(g_filter_mutex);
@@ -365,7 +370,7 @@ SML_EXPORT bool sml_plugin_load(const SmlHost* host) {
     g_host = host;
 
     // Settings are read first so their defaults are always written.
-    const bool enabled = !equals_ignore_case(setting("Enabled", "true"), "false");
+    const bool enabled = parse_enabled(setting("Enabled", "true"));
     const std::string skip_list = setting("Skip", kDefaultSkip);
     const std::string method = setting("Method", "fail_open");
 

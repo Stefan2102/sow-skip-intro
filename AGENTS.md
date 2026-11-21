@@ -17,5 +17,5 @@ ctest --preset release --output-on-failure
 - **Testable separation:** Keep wildcard/path filtering pure inside `src/video_filter.*` with full coverage in `tests/video_filter_test.cpp`.
 
 ## Docs & Repo Hygiene
-- Keep `README.md` and `docs/architecture.md` compact and aligned with `sow-modloader`'s style.
+- Keep `README.md` and `docs/` (`architecture.md`, `hooks-and-bink.md`) compact and aligned with `sow-modloader`'s style.
 - Run `ctest --preset release` after every change; never commit `build/`, `*.pdb`, `*.log`, or IDA databases.

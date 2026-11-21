@@ -1,21 +1,17 @@
 # Architecture — sow-skip-intro
 
-## Overview
+High-level runtime design of `sow-skip-intro`. For Bink 2 export details, `BINKFILEHANDLE` resolution, and `BinkHeader` validation see [hooks-and-bink.md](hooks-and-bink.md).
 
-`sow-skip-intro` hooks Bink 2 (`bink2w64.dll`, statically imported by `ShadowOfWar.exe`) during `sml_plugin_load` so startup splash videos are intercepted before the title screen appears.
+## Module Layout
 
-## Hook Flow (`src/skip_intro.cpp`)
+| File(s) | Responsibility |
+|---|---|
+| `src/video_filter.h/.cpp` | Pure, unit-testable list parser (`parse_list`), path basename extractor (`base_name`), and `*`/`?` wildcard matcher |
+| `src/skip_intro.cpp` | `sow-modloader` API v2 exports, Bink 2 hooks, `skip-intro.ini` persistence, and `"Skip Intro"` ImGui panel |
+| `tests/video_filter_test.cpp` | Unit tests for list parsing, wildcard matching, and path handling (`ctest --preset release`) |
 
-1. **Targets:** `BinkOpen` and `BinkOpenWithOptions` resolved from loaded `bink2w64.dll`, plus `BinkGoto` for `jump_to_end` fallback.
-2. **Reentrancy guard (`OpenGuard`):** `BinkOpenWithOptions` and `BinkOpen` can call each other internally; `thread_local bool t_inside_open` ensures each video open is judged and counted once.
-3. **Path resolution:** Supports both string filenames and Win32 `HANDLE` opens (`flags & 0x00800000` `BINKFILEHANDLE` via `GetFinalPathNameByHandleW`).
-4. **Matching (`src/video_filter.cpp`):** Extracts the base filename (after last `/` or `\`) and performs case-insensitive `*`/`?` wildcard matching against the parsed comma/semicolon-separated skip list.
-5. **Skip execution:**
-   - `fail_open`: sets `ERROR_FILE_NOT_FOUND` and returns `nullptr` so the game immediately advances.
-   - `jump_to_end`: opens the video, validates `BinkHeader` (`width`, `height`, `frames`, `frame_num`) plausibility before calling `BinkGoto(bink, frames, 0)`.
+## Threading & Lifecycle
 
-## Overlay & Thread Safety
-
-- Registers `"Skip Intro"` with `sow-modloader` (`SML_IMGUI_VERSION == IMGUI_VERSION_NUM`).
-- `Enabled`, `Method`, `g_skipped_count`, and `g_played_count` use `std::atomic`; `VideoFilter` is guarded by `g_filter_mutex` so live edits from the render-thread ImGui panel safely apply to future video opens and persist immediately to `mods/skip-intro/skip-intro.ini`.
-- Unit tests in `tests/video_filter_test.cpp` validate list parsing, wildcard matching, and path normalization (`ctest --preset release`).
+1. **`sml_plugin_load` (loader thread):** Reads `Enabled`, `Skip`, and `Method` from `mods/skip-intro/skip-intro.ini` (writing defaults on first run), registers the `"Skip Intro"` overlay panel, and hooks `BinkOpen` / `BinkOpenWithOptions` in `bink2w64.dll` (which is already loaded as a static game import).
+2. **Video playback (game threads):** Detours are `noexcept`-guarded (`try/catch(...)` inside `should_skip`), acquire `g_filter_mutex` briefly for `VideoFilter::matches`, and update atomic session counters (`g_skipped_count`, `g_played_count`).
+3. **Overlay rendering (render thread):** Reads atomic flags/counters and updates `g_filter` under `g_filter_mutex` when the user edits patterns or resets defaults, saving immediately via `host->config_set`.

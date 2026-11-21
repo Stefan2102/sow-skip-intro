@@ -41,7 +41,8 @@ Installs to `x64/mods/skip-intro/skip-intro.dll`. Delete the `x64/mods/skip-intr
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) — Bink 2 hooks, `BINKFILEHANDLE` resolution, `fail_open` vs `jump_to_end`, and thread-safety design
+- [docs/architecture.md](docs/architecture.md) — module layout, lifecycle, and threading model
+- [docs/hooks-and-bink.md](docs/hooks-and-bink.md) — Bink 2 exports, `BINKFILEHANDLE` resolution, `BinkHeader` validation, and debug-log video discovery
 
 ## License
 

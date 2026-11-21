@@ -1,10 +1,10 @@
-// sow-modloader plugin that skips the game's startup videos.
+// sow-modloader plugin that skips the game's startup splash videos.
 //
 // The game plays videos with Bink 2 (bink2w64.dll) and resolves the Bink
 // functions at runtime, so the plugin hooks the open functions inside
-// bink2w64.dll itself. When a video whose file name is on the skip list is
-// opened, the plugin either fails the open (the game treats it as having
-// no video) or lets it open and jumps to its last frame.
+// bink2w64.dll itself. When a startup splash video is opened while enabled,
+// the plugin fails the open with ERROR_FILE_NOT_FOUND so the game skips
+// straight past it.
 
 #include <sml/plugin_api.h>
 
@@ -12,11 +12,7 @@
 #include <windows.h>
 
 #include <atomic>
-#include <cinttypes>
-#include <cstdint>
-#include <cstring>
 #include <iterator>
-#include <mutex>
 #include <string>
 
 #include "video_filter.h"
@@ -26,50 +22,25 @@ static_assert(SML_IMGUI_VERSION == IMGUI_VERSION_NUM,
 
 namespace {
 
-// Only the splash screens before the title screen. sow_logo4k_<lang>.vib is
-// not an intro: it is the animated background of the "press to continue"
-// title screen, which shows only text without it.
-constexpr const char* kDefaultSkip = "legal_splash.vib, middleware_splash.vib";
 constexpr unsigned kBinkFileHandle = 0x00800000; // BINKFILEHANDLE: name is a HANDLE
-
-enum class Method : int { FailOpen = 0, JumpToEnd = 1 };
-
-// Start of the Bink 2 handle structure; only Frames is used.
-struct BinkHeader {
-    std::uint32_t width;
-    std::uint32_t height;
-    std::uint32_t frames;
-    std::uint32_t frame_num;
-};
 
 using BinkOpenFn = void*(__stdcall*)(const char* name, unsigned flags);
 using BinkOpenWithOptionsFn = void*(__stdcall*)(const char* name, const void* options,
                                                 unsigned flags);
-using BinkGotoFn = void(__stdcall*)(void* bink, unsigned frame, int flags);
 
 const SmlHost* g_host = nullptr;
-std::mutex g_filter_mutex;
-skip_intro::VideoFilter g_filter({});
-char g_skip_input[1024] = {};
 
 std::atomic<bool> g_enabled{true};
-std::atomic<int> g_method{static_cast<int>(Method::FailOpen)};
 std::atomic<bool> g_hooks_installed{false};
-std::atomic<bool> g_bink_goto_available{false};
-std::atomic<std::uint64_t> g_skipped_count{0};
-std::atomic<std::uint64_t> g_played_count{0};
-
 bool g_imgui_ready = false;
 
 BinkOpenFn g_bink_open = nullptr;
 BinkOpenWithOptionsFn g_bink_open_with_options = nullptr;
-BinkGotoFn g_bink_goto = nullptr;
 
 // Set while a detour runs, so an open function calling the other one
 // internally is judged only once.
 thread_local bool t_inside_open = false;
 
-// Marks the current thread as inside a detour for the guard's lifetime.
 class OpenGuard {
 public:
     OpenGuard() noexcept : active_(!t_inside_open) { t_inside_open = true; }
@@ -81,7 +52,6 @@ public:
     OpenGuard(const OpenGuard&) = delete;
     OpenGuard& operator=(const OpenGuard&) = delete;
 
-    // False when an outer detour on this thread already judged this open.
     bool active() const noexcept { return active_; }
 
 private:
@@ -124,54 +94,20 @@ std::string video_path(const char* name, unsigned flags) {
 bool should_skip(const char* name, unsigned flags) noexcept {
     try {
         if (!g_enabled.load(std::memory_order_acquire)) {
-            g_played_count.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
         const std::string path = video_path(name, flags);
         if (path.empty()) {
-            g_played_count.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
-        bool skip = false;
-        {
-            std::lock_guard lock(g_filter_mutex);
-            skip = g_filter.matches(path);
-        }
+        const bool skip = skip_intro::is_startup_splash(path);
         const std::string file(skip_intro::base_name(path));
         g_host->log(g_host, skip ? SML_LOG_INFO : SML_LOG_DEBUG, "%s %s",
                     skip ? "Skipped" : "Playing", file.c_str());
-        if (skip) {
-            g_skipped_count.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            g_played_count.fetch_add(1, std::memory_order_relaxed);
-        }
         return skip;
     } catch (...) {
         return false;
     }
-}
-
-bool plausible(const BinkHeader& header) noexcept {
-    constexpr std::uint32_t kMaxDimension = 16384;
-    constexpr std::uint32_t kMaxFrames = 10'000'000;
-    return header.width != 0 && header.width <= kMaxDimension && header.height != 0 &&
-           header.height <= kMaxDimension && header.frames != 0 && header.frames <= kMaxFrames &&
-           header.frame_num <= header.frames;
-}
-
-void* finish_skipped_open(void* bink) noexcept {
-    if (bink == nullptr || g_bink_goto == nullptr) {
-        return bink;
-    }
-    const auto* header = static_cast<const BinkHeader*>(bink);
-    if (!plausible(*header)) {
-        g_host->log(g_host, SML_LOG_WARN,
-                    "Unexpected Bink handle layout (%u x %u, %u frames); playing the video",
-                    header->width, header->height, header->frames);
-        return bink;
-    }
-    g_bink_goto(bink, header->frames, 0);
-    return bink;
 }
 
 void* __stdcall bink_open_detour(const char* name, unsigned flags) {
@@ -179,11 +115,8 @@ void* __stdcall bink_open_detour(const char* name, unsigned flags) {
     if (!guard.active() || !should_skip(name, flags)) {
         return g_bink_open(name, flags);
     }
-    if (static_cast<Method>(g_method.load(std::memory_order_acquire)) == Method::FailOpen) {
-        SetLastError(ERROR_FILE_NOT_FOUND);
-        return nullptr;
-    }
-    return finish_skipped_open(g_bink_open(name, flags));
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return nullptr;
 }
 
 void* __stdcall bink_open_with_options_detour(const char* name, const void* options,
@@ -192,15 +125,12 @@ void* __stdcall bink_open_with_options_detour(const char* name, const void* opti
     if (!guard.active() || !should_skip(name, flags)) {
         return g_bink_open_with_options(name, options, flags);
     }
-    if (static_cast<Method>(g_method.load(std::memory_order_acquire)) == Method::FailOpen) {
-        SetLastError(ERROR_FILE_NOT_FOUND);
-        return nullptr;
-    }
-    return finish_skipped_open(g_bink_open_with_options(name, options, flags));
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return nullptr;
 }
 
 std::string setting(const char* key, const char* fallback) {
-    char buffer[1024];
+    char buffer[256];
     size_t length = 0;
     const SmlStatus status =
         g_host->config_get(g_host, "Settings", key, buffer, sizeof(buffer), &length);
@@ -223,16 +153,6 @@ bool equals_ignore_case(const std::string& a, const char* b) {
 bool parse_enabled(const std::string& value) {
     return !equals_ignore_case(value, "false") && value != "0" &&
            !equals_ignore_case(value, "no") && !equals_ignore_case(value, "off");
-}
-
-void set_skip_list(const std::string& text) {
-    {
-        std::lock_guard lock(g_filter_mutex);
-        g_filter = skip_intro::VideoFilter(skip_intro::parse_list(text));
-    }
-    const std::size_t n = std::min(text.size(), sizeof(g_skip_input) - 1);
-    std::memcpy(g_skip_input, text.data(), n);
-    g_skip_input[n] = '\0';
 }
 
 bool hook(HMODULE bink, const char* function, void* detour, void** original) {
@@ -258,12 +178,14 @@ bool ensure_imgui(const SmlHost* host) noexcept {
     if (g_imgui_ready) {
         return true;
     }
+    if (host == nullptr || !SML_HOST_HAS(host, ui_imgui_context)) {
+        return false;
+    }
     void* context = nullptr;
     SmlUiAllocFn alloc = nullptr;
     SmlUiFreeFn free_fn = nullptr;
     void* user = nullptr;
-    if (host == nullptr ||
-        host->ui_imgui_context(host, &context, &alloc, &free_fn, &user) != SML_OK) {
+    if (host->ui_imgui_context(host, &context, &alloc, &free_fn, &user) != SML_OK) {
         return false;
     }
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(context));
@@ -280,7 +202,7 @@ void draw_panel(const SmlHost* host, void* /*user*/) {
     ImGui::TextColored(ImVec4(0.86f, 0.69f, 0.28f, 1.00f), "Skip Intro v1.0.0");
     ImGui::TextWrapped(
         "Skips startup legal and middleware splash videos played via Bink 2 so the title screen "
-        "appears sooner. Changes apply immediately and save to skip-intro.ini.");
+        "appears sooner. Changes save to skip-intro.ini.");
 
     ImGui::Spacing();
     if (g_hooks_installed.load(std::memory_order_acquire)) {
@@ -295,62 +217,10 @@ void draw_panel(const SmlHost* host, void* /*user*/) {
     ImGui::Spacing();
 
     bool enabled = g_enabled.load(std::memory_order_acquire);
-    if (ImGui::Checkbox("Enable video skipping", &enabled)) {
+    if (ImGui::Checkbox("Enable startup video skipping", &enabled)) {
         g_enabled.store(enabled, std::memory_order_release);
         host->config_set(host, "Settings", "Enabled", enabled ? "true" : "false");
     }
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Skip method:");
-    int method = g_method.load(std::memory_order_acquire);
-    const bool goto_ok = g_bink_goto_available.load(std::memory_order_acquire);
-    bool method_changed = false;
-    if (ImGui::RadioButton("fail_open (report video missing — fastest)", &method,
-                           static_cast<int>(Method::FailOpen))) {
-        method_changed = true;
-    }
-    ImGui::BeginDisabled(!goto_ok);
-    if (ImGui::RadioButton("jump_to_end (open video and seek to last frame)", &method,
-                           static_cast<int>(Method::JumpToEnd))) {
-        method_changed = true;
-    }
-    ImGui::EndDisabled();
-    if (method_changed) {
-        g_method.store(method, std::memory_order_release);
-        host->config_set(host, "Settings", "Method",
-                         method == static_cast<int>(Method::JumpToEnd) ? "jump_to_end"
-                                                                       : "fail_open");
-    }
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Skip patterns (comma-separated, * and ? wildcards):");
-    ImGui::SetNextItemWidth(-1.0f);
-    const bool submitted =
-        ImGui::InputText("##skip_patterns", g_skip_input, sizeof(g_skip_input),
-                         ImGuiInputTextFlags_EnterReturnsTrue);
-    if (submitted || ImGui::Button("Apply Skip List")) {
-        set_skip_list(g_skip_input);
-        host->config_set(host, "Settings", "Skip", g_skip_input);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset to Defaults")) {
-        g_enabled.store(true, std::memory_order_release);
-        g_method.store(static_cast<int>(Method::FailOpen), std::memory_order_release);
-        set_skip_list(kDefaultSkip);
-        host->config_set(host, "Settings", "Enabled", "true");
-        host->config_set(host, "Settings", "Method", "fail_open");
-        host->config_set(host, "Settings", "Skip", kDefaultSkip);
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    ImGui::Text("Videos skipped this session: %" PRIu64,
-                g_skipped_count.load(std::memory_order_relaxed));
-    ImGui::Text("Videos played this session:  %" PRIu64,
-                g_played_count.load(std::memory_order_relaxed));
-    ImGui::TextDisabled("Tip: do not add sow_logo4k_*.vib (it is the title screen background).");
 }
 
 } // namespace
@@ -367,21 +237,13 @@ SML_EXPORT const SmlPluginInfo* sml_plugin_info(void) {
 }
 
 SML_EXPORT bool sml_plugin_load(const SmlHost* host) {
+    if (host == nullptr) {
+        return false;
+    }
     g_host = host;
 
-    // Settings are read first so their defaults are always written.
     const bool enabled = parse_enabled(setting("Enabled", "true"));
-    const std::string skip_list = setting("Skip", kDefaultSkip);
-    const std::string method = setting("Method", "fail_open");
-
     g_enabled.store(enabled, std::memory_order_release);
-    set_skip_list(skip_list);
-
-    if (equals_ignore_case(method, "jump_to_end")) {
-        g_method.store(static_cast<int>(Method::JumpToEnd), std::memory_order_release);
-    } else if (!equals_ignore_case(method, "fail_open")) {
-        host->log(host, SML_LOG_WARN, "Unknown Method '%s'; using fail_open", method.c_str());
-    }
 
     if (SML_HOST_HAS(host, ui_register_panel)) {
         const SmlStatus ui_status =
@@ -397,13 +259,6 @@ SML_EXPORT bool sml_plugin_load(const SmlHost* host) {
     if (bink == nullptr) {
         host->log(host, SML_LOG_WARN, "bink2w64.dll is not loaded; videos are not skipped");
         return true;
-    }
-    g_bink_goto = reinterpret_cast<BinkGotoFn>(GetProcAddress(bink, "BinkGoto"));
-    g_bink_goto_available.store(g_bink_goto != nullptr, std::memory_order_release);
-    if (static_cast<Method>(g_method.load(std::memory_order_acquire)) == Method::JumpToEnd &&
-        g_bink_goto == nullptr) {
-        host->log(host, SML_LOG_WARN, "BinkGoto not found; using fail_open");
-        g_method.store(static_cast<int>(Method::FailOpen), std::memory_order_release);
     }
 
     const bool open = hook(bink, "BinkOpen", reinterpret_cast<void*>(&bink_open_detour),
@@ -421,15 +276,7 @@ SML_EXPORT bool sml_plugin_load(const SmlHost* host) {
     if (!enabled) {
         host->log(host, SML_LOG_INFO, "Disabled in skip-intro.ini; startup videos play normally");
     } else {
-        std::size_t pattern_count = 0;
-        {
-            std::lock_guard lock(g_filter_mutex);
-            pattern_count = g_filter.patterns().size();
-        }
-        host->log(host, SML_LOG_INFO, "Skipping %zu video pattern(s) using %s", pattern_count,
-                  static_cast<Method>(g_method.load(std::memory_order_acquire)) == Method::FailOpen
-                      ? "fail_open"
-                      : "jump_to_end");
+        host->log(host, SML_LOG_INFO, "Active: skipping startup splash videos");
     }
     return true;
 }

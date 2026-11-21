@@ -1,82 +1,44 @@
 #include "video_filter.h"
 
+#include <array>
 #include <cctype>
-#include <utility>
 
 namespace skip_intro {
 
 namespace {
 
-char lower(char c) noexcept {
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-}
+// Only the splash screens before the title screen. sow_logo4k_<lang>.vib is
+// not an intro: it is the animated background of the "press to continue"
+// title screen, which shows only text without it.
+constexpr std::array<std::string_view, 2> kStartupSplashes = {
+    "legal_splash.vib",
+    "middleware_splash.vib",
+};
 
-std::string_view trim(std::string_view s) noexcept {
-    constexpr std::string_view kSpace = " \t\r\n";
-    const auto first = s.find_first_not_of(kSpace);
-    if (first == std::string_view::npos) {
-        return {};
+bool equals_ci(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
     }
-    return s.substr(first, s.find_last_not_of(kSpace) - first + 1);
-}
-
-} // namespace
-
-std::vector<std::string> parse_list(std::string_view text) {
-    std::vector<std::string> items;
-    while (!text.empty()) {
-        const auto separator = text.find_first_of(",;");
-        const std::string_view item = trim(text.substr(0, separator));
-        if (!item.empty()) {
-            items.emplace_back(item);
-        }
-        if (separator == std::string_view::npos) {
-            break;
-        }
-        text.remove_prefix(separator + 1);
-    }
-    return items;
-}
-
-// Iterative matcher with single-star backtracking: linear in practice and
-// no recursion depth to worry about.
-bool wildcard_match(std::string_view pattern, std::string_view text) noexcept {
-    std::size_t p = 0;
-    std::size_t t = 0;
-    std::size_t star = std::string_view::npos;
-    std::size_t star_text = 0;
-
-    while (t < text.size()) {
-        if (p < pattern.size() && (pattern[p] == '?' || lower(pattern[p]) == lower(text[t]))) {
-            ++p;
-            ++t;
-        } else if (p < pattern.size() && pattern[p] == '*') {
-            star = p++;
-            star_text = t;
-        } else if (star != std::string_view::npos) {
-            p = star + 1;
-            t = ++star_text;
-        } else {
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
             return false;
         }
     }
-    while (p < pattern.size() && pattern[p] == '*') {
-        ++p;
-    }
-    return p == pattern.size();
+    return true;
 }
+
+} // namespace
 
 std::string_view base_name(std::string_view path) noexcept {
     const auto slash = path.find_last_of("/\\");
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
-VideoFilter::VideoFilter(std::vector<std::string> patterns) : patterns_(std::move(patterns)) {}
-
-bool VideoFilter::matches(std::string_view path) const noexcept {
+bool is_startup_splash(std::string_view path) noexcept {
     const std::string_view name = base_name(path);
-    for (const std::string& pattern : patterns_) {
-        if (wildcard_match(pattern, name)) {
+    for (const std::string_view target : kStartupSplashes) {
+        if (equals_ci(name, target)) {
             return true;
         }
     }

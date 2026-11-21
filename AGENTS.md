@@ -11,10 +11,10 @@ ctest --preset release --output-on-failure
 - Output artifact: `mods/skip-intro/skip-intro.dll` (`skip-intro.ini`).
 
 ## Core Invariants
-- **Bink 2 safety (`src/skip_intro.cpp`):** Guard reentrant `BinkOpen`/`BinkOpenWithOptions` calls with `thread_local OpenGuard`; never let exceptions escape a Bink detour; check `BinkHeader` plausibility (`width`, `height`, `frames`, `frame_num`) before calling `BinkGoto` in `jump_to_end` mode.
-- **Default skip list:** Never add `sow_logo4k_*.vib` (title screen animated background).
-- **Thread safety:** Guard live `VideoFilter` updates from the render-thread ImGui panel with `g_filter_mutex`; use atomics for `Enabled`, `Method`, and session counts.
-- **Testable separation:** Keep wildcard/path filtering pure inside `src/video_filter.*` with full coverage in `tests/video_filter_test.cpp`.
+- **Bink 2 safety (`src/skip_intro.cpp`):** Guard reentrant `BinkOpen`/`BinkOpenWithOptions` calls with `thread_local OpenGuard`; never let exceptions escape a Bink detour; fail skipped opens cleanly with `ERROR_FILE_NOT_FOUND`.
+- **Built-in splash list (`src/video_filter.cpp`):** Only match `legal_splash.vib` and `middleware_splash.vib`; never add `sow_logo4k_*.vib` (title-screen animated background).
+- **Thread safety:** `g_enabled` and `g_hooks_installed` are atomics; `is_startup_splash` is pure/immutable with no lock required.
+- **Testable separation:** Keep path extraction and splash matching pure inside `src/video_filter.*` with coverage in `tests/video_filter_test.cpp`.
 
 ## Docs & Repo Hygiene
 - Keep `README.md` and `docs/` (`architecture.md`, `hooks-and-bink.md`) compact and aligned with `sow-modloader`'s style.

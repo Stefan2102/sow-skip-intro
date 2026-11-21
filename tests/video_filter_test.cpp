@@ -15,49 +15,34 @@ void check(bool ok, const char* expr, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-void test_parse_list() {
-    const auto items = skip_intro::parse_list(" legal_splash.vib, ;sow_logo4k_*.vib ;; x ");
-    CHECK(items.size() == 3);
-    CHECK(items.size() == 3 && items[0] == "legal_splash.vib");
-    CHECK(items.size() == 3 && items[1] == "sow_logo4k_*.vib");
-    CHECK(items.size() == 3 && items[2] == "x");
-    CHECK(skip_intro::parse_list("").empty());
-    CHECK(skip_intro::parse_list(" , ; ").empty());
-}
-
-void test_wildcards() {
-    using skip_intro::wildcard_match;
-    CHECK(wildcard_match("legal_splash.vib", "LEGAL_SPLASH.VIB"));
-    CHECK(wildcard_match("sow_logo4k_*.vib", "sow_logo4k_eng.vib"));
-    CHECK(wildcard_match("sow_logo4k_*.vib", "sow_logo4k_.vib"));
-    CHECK(!wildcard_match("sow_logo4k_*.vib", "sow_logo4k_eng.vib.bak"));
-    CHECK(wildcard_match("*", ""));
-    CHECK(wildcard_match("*.vib", "intro.vib"));
-    CHECK(wildcard_match("a*b*c", "aXXbYYbZZc"));
-    CHECK(!wildcard_match("a*b*c", "aXXbYY"));
-    CHECK(wildcard_match("intro.v?b", "intro.vib"));
-    CHECK(!wildcard_match("intro.v?b", "intro.vb"));
-    CHECK(!wildcard_match("", "x"));
-}
-
-void test_filter() {
-    skip_intro::VideoFilter filter(
-        skip_intro::parse_list("legal_splash.vib, middleware_splash.vib, sow_logo4k_*.vib"));
-    CHECK(filter.matches("C:\\Game\\game\\interface\\videos\\legal\\legal_splash.vib"));
-    CHECK(filter.matches("game/interface/videos/sow_logo4k_de.vib"));
-    CHECK(filter.matches("middleware_splash.vib"));
-    CHECK(!filter.matches("game/interface/videos/intro.vib"));
-    CHECK(!filter.matches("game/interface/videos/legal/"));
-    CHECK(!skip_intro::VideoFilter({}).matches("legal_splash.vib"));
+void test_base_name() {
     CHECK(skip_intro::base_name("a/b\\c.vib") == "c.vib");
+    CHECK(skip_intro::base_name("legal_splash.vib") == "legal_splash.vib");
+    CHECK(skip_intro::base_name("game/interface/videos/legal/").empty());
+    CHECK(skip_intro::base_name("").empty());
+}
+
+void test_startup_splash() {
+    using skip_intro::is_startup_splash;
+    CHECK(is_startup_splash("C:\\Game\\game\\interface\\videos\\legal\\legal_splash.vib"));
+    CHECK(is_startup_splash("game/interface/videos/LEGAL_SPLASH.VIB"));
+    CHECK(is_startup_splash("middleware_splash.vib"));
+    CHECK(is_startup_splash("Middleware_Splash.VIB"));
+
+    // Must never skip title-screen background or other videos.
+    CHECK(!is_startup_splash("game/interface/videos/sow_logo4k_eng.vib"));
+    CHECK(!is_startup_splash("game/interface/videos/sow_logo4k_de.vib"));
+    CHECK(!is_startup_splash("game/interface/videos/intro.vib"));
+    CHECK(!is_startup_splash("legal_splash.vib.bak"));
+    CHECK(!is_startup_splash("game/interface/videos/legal/"));
+    CHECK(!is_startup_splash(""));
 }
 
 } // namespace
 
 int main() {
-    test_parse_list();
-    test_wildcards();
-    test_filter();
+    test_base_name();
+    test_startup_splash();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

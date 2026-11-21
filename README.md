@@ -1,25 +1,29 @@
 # sow-skip-intro
 
-A [sow-modloader](https://github.com/Stefan2102/sow-modloader) plugin that skips
-the legal and middleware splash videos *Middle-earth: Shadow of War* plays on
-every start, so you get from launching the game to the title screen, and into
-the game, faster. The title screen itself keeps its animated logo.
+[sow-modloader](https://github.com/Stefan2102/sow-modloader) plugin for *Middle-earth: Shadow of War* (Steam x64) that skips startup legal and middleware splash videos. No game files are modified.
 
-No game files are changed. Delete the `skip-intro` folder, or set
-`Enabled = false`, and the videos play again.
+## Features
 
-## How it works
+- **Bink 2 Hooking:** Intercepts `BinkOpen` and `BinkOpenWithOptions` in `bink2w64.dll` and skips videos matching the configured wildcard list (`*`, `?`).
+- **Two Skip Methods:** `fail_open` (reports video missing — fastest) and `jump_to_end` (opens and seeks to last frame — fallback if `fail_open` causes issues).
+- **Live Overlay Controls:** Open the `sow-modloader` overlay (`Insert` → **Skip Intro**) to toggle skipping, switch methods, edit patterns, or view session skipped/played counts. Changes save immediately.
 
-The game plays its videos with Bink 2 (`bink2w64.dll`). The plugin hooks
-`BinkOpen` and `BinkOpenWithOptions` in that DLL. When the game opens a video
-whose file name is on the skip list, the plugin skips it. Every video opened is
-logged, so the list is easy to extend.
+## Settings
+
+Auto-created at `x64/mods/skip-intro/skip-intro.ini`:
+
+| Key (`[Settings]`) | Default | Description |
+|---|---|---|
+| `Enabled` | `true` | `false` plays all videos normally |
+| `Skip` | `legal_splash.vib, middleware_splash.vib` | Comma-separated filenames (`*` / `?` wildcards) |
+| `Method` | `fail_open` | `fail_open` or `jump_to_end` |
+
+- Set `LogLevel = debug` in `x64/mods/loader.ini` to log every opened video (`Playing <file>` / `Skipped <file>`) in `x64/mods/loader.log`.
+- Do not add `sow_logo4k_*.vib` — it is the animated title-screen background.
 
 ## Building
 
-Requires Visual Studio 2022 (MSVC, C++20), CMake 3.24 or newer, and
-`sow-modloader` cloned beside this repository (override with
-`-DSOW_MODLOADER_DIR=<path>`):
+Requires Visual Studio 2022 (MSVC x64, C++20), CMake ≥ 3.24, and `sow-modloader` cloned beside this repository (override via `-DSOW_MODLOADER_DIR=<path>`).
 
 ```bash
 cmake --preset msvc-x64
@@ -29,49 +33,12 @@ ctest --preset release
 
 ## Installing
 
-Requires sow-modloader in the game. Copy `build/Release/skip-intro.dll` to
-`<game>/x64/mods/skip-intro/`, or:
-
 ```bash
 cmake --install build --config Release --prefix "<game folder>/x64"
 ```
 
-The plugin keeps everything in its own folder:
-
-```
-x64/mods/skip-intro/
-├── skip-intro.dll
-└── skip-intro.ini    created on the first run
-```
-
-## Settings
-
-`x64/mods/skip-intro/skip-intro.ini` is created on the first run:
-
-```ini
-[Settings]
-; false = play all videos normally
-Enabled = true
-; file names to skip, separated by commas; * and ? are wildcards
-Skip = legal_splash.vib, middleware_splash.vib
-; fail_open:   report the video as missing, so the game moves on
-; jump_to_end: open the video and jump to its last frame
-Method = fail_open
-```
-
-To find the names of other videos, set `LogLevel = debug` in
-`x64/mods/loader.ini`. Every video the game opens then appears in
-`x64/mods/loader.log` as `Playing <file>`, and skipped ones as
-`Skipped <file>`.
-
-Do not add `sow_logo4k_*.vib`: it is the animated background of the title
-screen ("press to continue"), not an intro, and skipping it leaves that screen
-with only text.
-
-If skipping with `fail_open` causes a black screen or other problems in a
-later game version, switch to `jump_to_end`.
+Installs to `x64/mods/skip-intro/skip-intro.dll`. Delete the `x64/mods/skip-intro/` folder to uninstall.
 
 ## License
 
-GPL-3.0, see [LICENSE](LICENSE). `thirdparty/sml/plugin_api.h` is part of
-sow-modloader and is used under its plugin exception.
+GPL-3.0, see [LICENSE](LICENSE). Uses `sow-modloader`'s plugin API header under its plugin exception.

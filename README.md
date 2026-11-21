@@ -39,6 +39,10 @@ cmake --install build --config Release --prefix "<game folder>/x64"
 
 Installs to `x64/mods/skip-intro/skip-intro.dll`. Delete the `x64/mods/skip-intro/` folder to uninstall.
 
+## Documentation
+
+- [docs/architecture.md](docs/architecture.md) — Bink 2 hooks, `BINKFILEHANDLE` resolution, `fail_open` vs `jump_to_end`, and thread-safety design
+
 ## License
 
 GPL-3.0, see [LICENSE](LICENSE). Uses `sow-modloader`'s plugin API header under its plugin exception.
